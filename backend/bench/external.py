@@ -409,6 +409,120 @@ def _has_detector(provider: str) -> bool:
     return any(pat.search(n) or pat.search(n.replace(" ", "")) for n in names)
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Width cross-check: our exact quantifiers against an independent rule set
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# The vendor corpus reports how many detectors assert an EXACT width that only
+# one specimen agrees with. One specimen cannot DISAGREE about a width, so that
+# number is a register of risk and nothing was working it down.
+#
+# gitleaks maintains its own widths for many of the same providers, and it is
+# already downloaded for the corpus above. Where its number cannot be reconciled
+# with ours, one of the two is wrong — which is a far smaller list to research
+# than the whole register. Run over all 63 the first time, it produced three
+# disagreements, and two of them were real:
+#
+#   Heroku     ours was a bare UUID; every token issued since 2024-04-01
+#              carries an HRKU- prefix, so ~20 months were invisible
+#   Airtable   legacy keys stopped authenticating on 2024-02-01 and were
+#              still being reported at HIGH, level with live credentials
+#   SendGrid   OUR number was right: SendGrid publishes "always 69 characters"
+#              and ours totals exactly 69; gitleaks' 66 is the outlier
+#
+# That last one is why this REPORTS and does not gate. gitleaks is a second
+# opinion, not an authority, and a disagreement is a question rather than a
+# verdict — the issuer settles it.
+
+_QUANT = re.compile(r"\{(\d+)(?:,(\d+))?\}")
+
+# A disagreement that has been taken to the issuer and settled. Listed so that
+# a NEW one stands out instead of arriving into a wall of known noise — the
+# same reason `vendorshapes.UNDOCUMENTED` exists. An entry here is a claim that
+# somebody looked, so each says what was found and which side was wrong.
+_WIDTH_DISAGREEMENTS_EXPLAINED: dict[str, str] = {
+    "SendGrid API Key":
+        "ours is right and gitleaks is the outlier. SendGrid's own docs say "
+        "keys are ALWAYS 69 characters; `SG.` + 22 + `.` + 43 is exactly 69. "
+        "The 22/43 split itself is inferred rather than published, but it is "
+        "the only split consistent with the issuer's stated total",
+    "Heroku API Key (pre-2024 UUID)":
+        "both are right about different formats, which is what the "
+        "disagreement was pointing at. gitleaks had moved to the HRKU- token "
+        "Heroku has issued since 2024-04-01 and this registry still had only "
+        "the UUID. The HRKU- form is now its own detector; the UUID stays "
+        "because Heroku keeps honouring pre-change tokens until regenerated, "
+        "and a UUID has no width to be wrong about",
+    "Airtable API Key":
+        "ours is a format gitleaks dropped, and dropping it was reasonable: "
+        "Airtable's deprecation period ended 2024-02-01 and legacy keys no "
+        "longer authenticate. Kept here because a dead key still dates the "
+        "bundle, but moved to LOW so it does not sit level with live "
+        "credentials",
+}
+
+
+def _gitleaks_widths(files: dict[str, str]) -> dict[str, set[tuple[int, int]]]:
+    """Every quantifier range in each gitleaks rule file, by file name."""
+    out: dict[str, set[tuple[int, int]]] = {}
+    for fname, text in files.items():
+        found: set[tuple[int, int]] = set()
+        for lit in re.finditer(r"`([^`\n]{8,300})`", text):
+            for m in _QUANT.finditer(lit.group(1)):
+                lo = int(m.group(1))
+                found.add((lo, int(m.group(2)) if m.group(2) else lo))
+        if found:
+            out[fname] = found
+    return out
+
+
+def _width_crosscheck_coverage(files: dict[str, str]) -> int:
+    """How many exact-width detectors gitleaks has a rule for at all.
+
+    The rest are corroborated by nothing but their own specimen, which is the
+    condition the register exists to track — so this number is the part of it
+    that has been independently checked, and the gap is the part that has not.
+    """
+    def key(n: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", n.lower())
+
+    keys = [key(f.replace(".go", "")) for f in _gitleaks_widths(files)]
+    n = 0
+    for pat in scanner.SECRET_PATTERNS:
+        if not re.search(r"\{\d+\}", pat.regex.pattern):
+            continue
+        k = key(pat.name)
+        if any(len(fk) >= 5 and fk in k for fk in keys):
+            n += 1
+    return n
+
+
+def _width_crosscheck(files: dict[str, str]) -> list[tuple[str, list[int], str]]:
+    """Our exact widths that no gitleaks rule for the same provider covers."""
+    def key(n: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", n.lower())
+
+    theirs_by_file = _gitleaks_widths(files)
+    out = []
+    for pat in scanner.SECRET_PATTERNS:
+        ours = [int(x) for x in re.findall(r"\{(\d+)\}", pat.regex.pattern)]
+        if not ours:
+            continue
+        k = key(pat.name)
+        for fname, theirs in theirs_by_file.items():
+            fk = key(fname.replace(".go", ""))
+            if len(fk) < 5 or fk not in k:
+                continue
+            missing = [w for w in ours
+                       if not any(lo <= w <= hi for lo, hi in theirs)]
+            if missing:
+                rng = ", ".join(f"{lo}" if lo == hi else f"{lo}-{hi}"
+                                for lo, hi in sorted(theirs))
+                out.append((pat.name, missing, rng))
+            break
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--offline", action="store_true",
@@ -593,6 +707,23 @@ def main() -> int:
         print("  false alarms, by rule:")
         _by_provider(false_alarms)
 
+    print()
+    cross = _width_crosscheck(files)
+    unexplained = [c for c in cross if c[0] not in _WIDTH_DISAGREEMENTS_EXPLAINED]
+    # How much of the single-width register this corroborates. The vendor
+    # benchmark reports the register's SIZE; what matters for working it down
+    # is how much of it a second, independent rule set agrees with — because
+    # that is the part no longer resting on one specimen that cannot disagree.
+    checked = _width_crosscheck_coverage(files)
+    print()
+    print(f"  width cross-check  {checked} exact-width detector(s) have an "
+          f"independent gitleaks rule to compare against")
+    print(f"                     {len(cross)} disagreement(s) "
+          f"({len(unexplained)} not yet taken to the issuer)")
+    for name, missing, rng in cross:
+        why = _WIDTH_DISAGREEMENTS_EXPLAINED.get(name)
+        print(f"    {name}: ours {missing} vs gitleaks {rng}")
+        print(f"      {why if why else 'NOT YET INVESTIGATED — the issuer settles this, not gitleaks'}")
     print()
     print("  Recall here is EXTERNAL: these specimens were written by another")
     print("  project for another scanner and owe nothing to these patterns.")

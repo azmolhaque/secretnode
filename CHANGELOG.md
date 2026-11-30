@@ -3,6 +3,105 @@
 All notable changes to SecretNode are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.25.0] — Working the single-width register
+
+v2.22.0 started printing a number and nobody worked it: **63 detectors assert
+an exact width that exactly one specimen agrees with.** One specimen can
+corroborate a length the issuer published, and can never *disagree* with one
+nobody published. Mapbox, Google OAuth and Telegram were all in that state
+before each turned out to be wrong.
+
+Researching 63 providers blind is a week nobody has. So the question was how to
+make the list smaller before spending any of it.
+
+### Two moves that cut 63 down to 3
+
+**Five of them are arithmetic, not observation.** `age` is bech32 over a
+32-byte key — `ceil(256/5) = 52` data characters plus a 6-character checksum,
+so 58 is a consequence and not a count. Azure's 88 is `base64(64 bytes)`. AWS's
+40 base64 characters is exactly 30 bytes. Heroku and KuCoin are UUIDs. No
+issuer lookup could ever have changed these, and a test now derives each one
+rather than asserting it.
+
+**gitleaks maintains its own widths, and it was already downloaded.** The
+external corpus pulls gitleaks' rule files for every run. Comparing our exact
+quantifiers against theirs, provider by provider, and keeping only the cases
+where our number falls outside everything they allow, turned **63 into 3** —
+and two of the three were real.
+
+### Heroku: ~20 months of tokens were invisible
+
+Every Heroku OAuth token granted since **2024-04-01** carries an `HRKU-`
+prefix. The registry had only the pre-2024 UUID form, so every token issued
+since then matched nothing at all.
+
+This is the Discord bot-token defect wearing a different provider: a format
+changed, the old one stayed valid, and only the old one was written down.
+
+Both forms now exist as separate detectors, because Heroku says pre-change
+tokens *"continue to work and remain unchanged until they're regenerated"* —
+the UUID is a live credential, not a historical one, and a report should be
+able to say which of the two it found.
+
+The `HRKU-` body is a **range, not a width**. Heroku's OAuth article states 65
+characters in total, leaving 60 after the prefix; gitleaks' rule uses 58. Two
+sources, two numbers — and the prefix already carries the precision, so pinning
+either would buy nothing and risk being the one that is wrong. The vendor
+corpus builds the token at *both* lengths for exactly that reason.
+
+### Airtable: a dead credential reported level with live ones
+
+Airtable's deprecation period for legacy API keys **ended on 2024-02-01**. One
+cannot authenticate against anything, and it was being reported at HIGH,
+alongside keys that work right now.
+
+Still detected, because it is genuinely useful — it dates the bundle, and
+whatever shipped beside it is from the same era and may very much still be
+live. But it is LOW now, and the remediation leads with the fact that there is
+nothing to rotate, then says what to actually go and check. A severity that
+overstates teaches a reader to discount the rest of the report.
+
+### SendGrid: we were right and gitleaks was the outlier
+
+Ours is `SG.` + 22 + `.` + 43. gitleaks says 66. **SendGrid's own documentation
+says keys are always 69 characters** — and 3 + 22 + 1 + 43 is exactly 69.
+
+This is why the cross-check **reports and does not gate**. gitleaks is a second
+opinion, not an authority; a disagreement is a question, and the issuer answers
+it. Had this been a gate, a correct pattern would have failed the build.
+
+### The method is the part that lasts
+
+The cross-check now runs on every external benchmark, reporting how much of the
+register has an independent rule to compare against and how many disagreements
+remain unexplained:
+
+```
+  width cross-check  37 exact-width detector(s) have an independent gitleaks rule
+                     3 disagreement(s) (0 not yet taken to the issuer)
+```
+
+Each resolved disagreement is recorded with what was found and which side was
+wrong, mirroring `vendorshapes.UNDOCUMENTED` — so a **new** one stands out
+instead of arriving into a wall of known noise. A test fails if one appears
+without having been taken to the issuer.
+
+The register is still 63, and that is the honest number: this release did not
+delete widths, it examined them. What changed is that 37 of them now have a
+second opinion behind them, 5 are provably arithmetic, and the 3 places the two
+sources could not be reconciled have all been settled.
+
+### Counts
+
+```
+  detectors        113 -> 114   (Heroku's two forms are now separate)
+  ground truth     114/114   precision 1.000  recall 1.000   (0 of 17 decoys misreported)
+  vendor shapes    131/131   across 106/114 detectors (8 unchecked, each with a reason)
+  labelled         22 pos / 23 neg   gate PASS
+  external         208/211 (98.6%)   0 in-scope misses   0/110 false alarms
+  tests            1234
+```
+
 ## [2.24.0] — A check that had been skipping, and two leaks it was never asked about
 
 Two findings, reached by asking two different questions of a release that was

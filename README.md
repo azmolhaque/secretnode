@@ -3,59 +3,58 @@
 ![CI](https://github.com/azmolhaque/secretnode/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-yellow)
-![Tests](https://img.shields.io/badge/tests-1220%20passing-brightgreen)
-![Version](https://img.shields.io/badge/version-2.24.0-blue)
+![Tests](https://img.shields.io/badge/tests-1234%20passing-brightgreen)
+![Version](https://img.shields.io/badge/version-2.25.0-blue)
 ![SARIF](https://img.shields.io/badge/export-SARIF%202.1.0-8a2be2)
 ![Verification](https://img.shields.io/badge/detection-verification--first-critical)
 
 Passive Attack Surface Management scanner for detecting credential leaks in public-facing infrastructure.
-Pipeline: **browser-like spider (+ source-map mining, guarded redirects) → regex (113 patterns) + composite/proximity rules + base64 decode → entropy filter → AI validation (Gemini) *or* deterministic offline triage → optional live verification → Discord alerts**, with a live dashboard, SQLite history, scan diffing, false-positive suppression, a **CLI + GitHub Action**, and **SARIF / HTML / CSV / JSON** report export. It scans a single target, or takes a **whole domain** and enumerates it — subdomain discovery, liveness probing, subdomain-takeover checks and historical-URL mining, then scans every live host concurrently and aggregates the result into one report. Runs anywhere Python 3.11+ runs — tuned for Raspberry Pi 5 (ARM64, 16 GB RAM).
+Pipeline: **browser-like spider (+ source-map mining, guarded redirects) → regex (114 patterns) + composite/proximity rules + base64 decode → entropy filter → AI validation (Gemini) *or* deterministic offline triage → optional live verification → Discord alerts**, with a live dashboard, SQLite history, scan diffing, false-positive suppression, a **CLI + GitHub Action**, and **SARIF / HTML / CSV / JSON** report export. It scans a single target, or takes a **whole domain** and enumerates it — subdomain discovery, liveness probing, subdomain-takeover checks and historical-URL mining, then scans every live host concurrently and aggregates the result into one report. Runs anywhere Python 3.11+ runs — tuned for Raspberry Pi 5 (ARM64, 16 GB RAM).
 
 > **⚠ Authorized use only.** This is a passive, read-only tool for finding *your own* exposed credentials on
 > infrastructure you own or are explicitly authorized to test. See [`SECURITY.md`](SECURITY.md).
 
-> **v2.24.0 — a check that had been skipping, and two leaks it was never asked about** ·
+> **v2.25.0 — working the single-width register** ·
 > [full changelog](CHANGELOG.md) ·
 > [releases](https://github.com/azmolhaque/secretnode/releases)
 >
-> **The suite said 1205 passed. On a clean machine it says 1 skipped.** The one
-> that skips is the broadest prefilter soundness check and the *only* one over
-> specimens this project did not write — gitleaks' corpus — and it skips when
-> that corpus is not cached. CI does a clean checkout, so **that check had been
-> skipping in every CI run**, including the one that merged the v2.22.0
-> prefilter rewrite whose first draft declared `nrak-` mandatory for a detector
-> whose other branch is `NRAA-`. The local corpus caught it; CI would not have.
+> v2.22.0 started printing a number and nobody worked it: **63 detectors assert
+> an exact width that exactly one specimen agrees with.** One specimen can
+> corroborate a length the issuer published and can never *disagree* with one
+> nobody published — the state Mapbox, Google OAuth and Telegram were each in
+> before they turned out to be wrong.
 >
-> Three things were hiding it, all fixed: `-q` now carries `-rs` so skips are
-> named in every run; CI primes the corpus before `pytest`; and
-> `bench-external`, which printed *"this is a skip, not a pass"* and then
-> **exited 0**, gained `--require-corpus` and its own CI job. Verified by
-> deleting the cache (`46 passed, 1 skipped`) and priming it (`47 passed`).
+> Researching 63 providers blind is a week nobody has, so the job was making
+> the list smaller first. **Five are arithmetic, not observation** — `age` is
+> `ceil(256/5)+6 = 58`, Azure is `base64(64 bytes) = 88` — and a test now
+> derives each rather than asserting it. Then: **gitleaks maintains its own
+> widths and we already download them.** Comparing ours against theirs, and
+> keeping only what falls outside everything they allow, cut **63 to 3**.
 >
-> **Ten credentials that leak in this scanner's own asset class were tested.**
-> Eight produced nothing; one produced the wrong provider's name. Two are fixed
-> here — the two whose formats come from the issuer rather than a guess.
+> **Two of the three were real.**
 >
-> **Cloudinary URL** (CRITICAL) leaks *because* Cloudinary tells you to
-> configure the SDK from one environment variable: the whole credential becomes
-> a single copy-pasteable string that reaches bundled builds intact. Structure
-> documented, no length published, so none asserted.
+> **Heroku** — every OAuth token granted since 2024-04-01 carries an `HRKU-`
+> prefix. The registry had only the pre-2024 UUID, so **~20 months of tokens
+> matched nothing**. The Discord defect in a different provider: a format
+> changed, the old one stayed valid, only the old one was written down. Both
+> are now separate detectors, because Heroku still honours pre-change tokens.
 >
-> **Algolia API Key** (HIGH) — deliberately *not* named "Admin". An admin key
-> and a search-only key are the same 32 hex characters and the search-only one
-> is **meant** to ship in frontend code. Claiming "Admin" would be a conclusion
-> the evidence cannot support, and a finding that overstates itself teaches a
-> reader to discount the ones that don't.
+> **Airtable** — legacy keys stopped authenticating on 2024-02-01, and we were
+> reporting a dead credential at HIGH, level with keys that work right now. Now
+> LOW, still detected, because it dates the bundle and whatever shipped beside
+> it may very much still be live.
 >
-> **And the report was naming the wrong provider.** A Clerk secret key came
-> back as a *Stripe Secret Key* — `sk_live_` is not unique to Stripe, and no
-> regex separates them. That is worse than a miss: it sends someone to a
-> dashboard with nothing to roll while the live key stays live. Fixed where the
-> damage is, with the ambiguity stated *before* any console is named.
+> **SendGrid — we were right and gitleaks was the outlier.** SendGrid publishes
+> "always 69 characters"; `SG.`+22+`.`+43 is exactly 69. Which is why the
+> cross-check **reports and does not gate**: a second opinion is a question,
+> not a verdict, and had this gated, a correct pattern would have failed the
+> build.
 >
-> **A guard caught its author**: the digit-run check added in v2.22.0 failed on
-> the new Cloudinary detector the day it was written, and made its bound get
-> justified instead of assumed.
+> The register is still 63, and that is the honest number — this release
+> examined widths, it did not delete them. What changed is that **37 now have
+> an independent rule behind them**, 5 are provably arithmetic, and all 3
+> irreconcilable cases are settled. A test fails if a new one appears without
+> having been taken to the issuer.
 >
 > Release notes live in [`CHANGELOG.md`](CHANGELOG.md), which is the single source of truth — this
 > README no longer keeps a second copy that can drift out of date.
@@ -123,7 +122,7 @@ Pipeline: **browser-like spider (+ source-map mining, guarded redirects) → reg
 secretnode/
 ├── backend/
 │   ├── main.py              # FastAPI app: REST + WebSocket + static server + auth/SSRF guards
-│   ├── scanner.py           # Async scan engine (113 patterns, source maps, entropy, base64, Gemini, Discord)
+│   ├── scanner.py           # Async scan engine (114 patterns, source maps, entropy, base64, Gemini, Discord)
 │   ├── verifier.py          # Optional live credential verification (off by default)
 │   ├── netguard.py          # "May this scanner request this?" — pre-flight AND every redirect hop
 │   ├── triage.py            # Deterministic verdicts with no API key, no network, no model

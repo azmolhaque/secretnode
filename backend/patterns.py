@@ -377,10 +377,36 @@ SECRET_PATTERNS: list[SecretPattern] = [
     ),
     SecretPattern(
         name="Heroku API Key",
-        regex=re.compile(
-            r"(?i)heroku.{0,30}['\"]([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})['\"]"
-        ),
-        description="Heroku API Key",
+        # Since 2024-04-01 every newly granted Heroku OAuth token carries an
+        # `HRKU-` prefix. Only the pre-2024 UUID form was in this registry,
+        # which made roughly twenty months of Heroku tokens invisible — the
+        # Discord bot-token defect wearing a different provider: a format
+        # changed, the old one stayed valid, and only the old one was written
+        # down. Found by cross-checking this registry's exact widths against
+        # gitleaks' independently maintained set and looking at where they
+        # disagreed.
+        #
+        # The body is a RANGE, not a width. Heroku's OAuth article states 65
+        # characters in total, which leaves 60 after the prefix; gitleaks' rule
+        # uses 58. Two sources, two numbers — and `HRKU-` already carries the
+        # precision, so pinning either would buy nothing and risk being the one
+        # that is wrong.
+        regex=re.compile(r"\b(HRKU-[A-Za-z0-9_\-]{50,75})\b"),
+        description="Heroku API key (HRKU- token, issued since 2024-04-01)",
+        severity="HIGH",
+    ),
+    SecretPattern(
+        name="Heroku API Key (pre-2024 UUID)",
+        # Kept, and kept separate. Heroku says tokens minted before the prefix
+        # change "continue to work and remain unchanged until they're
+        # regenerated", so this is a live credential, not a historical one —
+        # but it needs its own name so a report can say which of the two it
+        # found, and its own entry so neither form can be dropped by accident.
+        regex=_contextual(
+            "heroku",
+            r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"),
+        prefilter=_keyword_prefilter("heroku"),
+        description="Heroku API key, pre-2024 UUID form (still valid until regenerated)",
         severity="HIGH",
     ),
     SecretPattern(
@@ -1487,9 +1513,17 @@ SECRET_PATTERNS: list[SecretPattern] = [
     ),
     SecretPattern(
         name="Airtable API Key",
+        # Airtable's deprecation period for these ENDED on 2024-02-01: a legacy
+        # `key…` no longer authenticates against anything. It is still worth
+        # reporting — it dates the bundle, and whatever shipped beside it is
+        # from the same era and may very much still be live — but reporting a
+        # dead credential at HIGH puts it level with keys that can be used
+        # right now, and a severity that overstates teaches a reader to discount
+        # the rest. The finding is the staleness, so the severity says so and
+        # the remediation explains what to actually go and check.
         regex=_contextual("airtable", r"[A-Za-z0-9]{17}"),
-        description="Airtable legacy API key (contextual)",
-        severity="HIGH",
+        description="Airtable legacy API key — retired by Airtable on 2024-02-01",
+        severity="LOW",
         prefilter=_keyword_prefilter("airtable"),
     ),
 ]
@@ -1980,9 +2014,23 @@ _REMEDIATION: dict[str, str] = {
         "common mistake — treat the records in those bases as disclosed."
     ),
     "Airtable API Key": (
-        "Legacy Airtable API keys reach every base your account can see, with no "
-        "scoping at all. Delete it in your account settings and replace it with a "
+        "This key cannot authenticate any more: Airtable's deprecation period "
+        "for legacy API keys ended on 2024-02-01, so nothing accepts it. Treat "
+        "it as a DATE STAMP rather than a live credential — it says this asset, "
+        "or the pipeline that built it, has been carrying secrets from before "
+        "February 2024, and anything shipped beside it is from the same era and "
+        "may well still work. Go through the rest of this bundle with that in "
+        "mind, and delete the key from the source so the next reader does not "
+        "spend time on it. Had it still been live it would have reached every "
+        "base the account can see with no scoping at all; the replacement is a "
         "personal access token scoped to the one base that needed it."
+    ),
+    "Heroku API Key (pre-2024 UUID)": (
+        "Still a live credential: Heroku's prefix change on 2024-04-01 applied "
+        "to newly granted tokens, and anything issued before it keeps working "
+        "until it is regenerated. Rotate it with `heroku authorizations:rotate` "
+        "or in Account Settings, which both invalidates this one and issues a "
+        "replacement in the current `HRKU-` format."
     ),
     "Heroku API Key": (
         "Regenerate it with `heroku authorizations:rotate` or in Account "
