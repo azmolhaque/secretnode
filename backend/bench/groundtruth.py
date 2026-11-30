@@ -357,6 +357,21 @@ def _specimens(rng: random.Random) -> list[Specimen]:
     ctx("Cloudflare API Token (unprefixed)", "cloudflareApiToken", r(ALNUM + "_", 40))
     ctx("Cloudflare Global API Key", "cloudflareGlobalKey", r(HEX, 37))
     add(plain("Twilio API Key SID", "SK" + r(HEX, 32)))
+
+    # v2.24.0: two credentials that leak in exactly the asset class this scanner
+    # reads, and that nothing in the registry could see. Appended LAST, same
+    # shared-RNG reason as every block above.
+    #
+    # Cloudinary's whole credential travels as one copy-pasteable string,
+    # because that is how Cloudinary tells you to configure the SDK — which is
+    # why it reaches bundled frontend builds intact.
+    add(Specimen(
+        "Cloudinary URL",
+        v := f"cloudinary://{r(DIGITS, 15)}:{r(ALNUM, 27)}@acme-media",
+        f'cloudinary.config({{ url: "{v}" }});'))
+    # Keyword-anchored: 32 hex characters are every MD5 in the bundle, so the
+    # provider name is the entire discriminator.
+    ctx("Algolia API Key", "algoliaApiKey", r(HEX, 32))
     return out
 
 

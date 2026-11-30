@@ -3,57 +3,59 @@
 ![CI](https://github.com/azmolhaque/secretnode/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-yellow)
-![Tests](https://img.shields.io/badge/tests-1205%20passing-brightgreen)
-![Version](https://img.shields.io/badge/version-2.23.0-blue)
+![Tests](https://img.shields.io/badge/tests-1220%20passing-brightgreen)
+![Version](https://img.shields.io/badge/version-2.24.0-blue)
 ![SARIF](https://img.shields.io/badge/export-SARIF%202.1.0-8a2be2)
 ![Verification](https://img.shields.io/badge/detection-verification--first-critical)
 
 Passive Attack Surface Management scanner for detecting credential leaks in public-facing infrastructure.
-Pipeline: **browser-like spider (+ source-map mining, guarded redirects) → regex (111 patterns) + composite/proximity rules + base64 decode → entropy filter → AI validation (Gemini) *or* deterministic offline triage → optional live verification → Discord alerts**, with a live dashboard, SQLite history, scan diffing, false-positive suppression, a **CLI + GitHub Action**, and **SARIF / HTML / CSV / JSON** report export. It scans a single target, or takes a **whole domain** and enumerates it — subdomain discovery, liveness probing, subdomain-takeover checks and historical-URL mining, then scans every live host concurrently and aggregates the result into one report. Runs anywhere Python 3.11+ runs — tuned for Raspberry Pi 5 (ARM64, 16 GB RAM).
+Pipeline: **browser-like spider (+ source-map mining, guarded redirects) → regex (113 patterns) + composite/proximity rules + base64 decode → entropy filter → AI validation (Gemini) *or* deterministic offline triage → optional live verification → Discord alerts**, with a live dashboard, SQLite history, scan diffing, false-positive suppression, a **CLI + GitHub Action**, and **SARIF / HTML / CSV / JSON** report export. It scans a single target, or takes a **whole domain** and enumerates it — subdomain discovery, liveness probing, subdomain-takeover checks and historical-URL mining, then scans every live host concurrently and aggregates the result into one report. Runs anywhere Python 3.11+ runs — tuned for Raspberry Pi 5 (ARM64, 16 GB RAM).
 
 > **⚠ Authorized use only.** This is a passive, read-only tool for finding *your own* exposed credentials on
 > infrastructure you own or are explicitly authorized to test. See [`SECURITY.md`](SECURITY.md).
 
-> **v2.23.0 — the detector registry gets its own module** ·
+> **v2.24.0 — a check that had been skipping, and two leaks it was never asked about** ·
 > [full changelog](CHANGELOG.md) ·
 > [releases](https://github.com/azmolhaque/secretnode/releases)
 >
-> `scanner.py` was **5,208 lines**, and ~2,000 of them were the registry: 111
-> detectors, their remediation, and the helpers that build them. A flat table
-> that every release edits was sharing one file with HTTP fetching, an adaptive
-> throttle, an asset cache, the Gemini engine and the orchestrator.
+> **The suite said 1205 passed. On a clean machine it says 1 skipped.** The one
+> that skips is the broadest prefilter soundness check and the *only* one over
+> specimens this project did not write — gitleaks' corpus — and it skips when
+> that corpus is not cached. CI does a clean checkout, so **that check had been
+> skipping in every CI run**, including the one that merged the v2.22.0
+> prefilter rewrite whose first draft declared `nrak-` mandatory for a detector
+> whose other branch is `NRAA-`. The local corpus caught it; CI would not have.
 >
-> ```
-> backend/scanner.py    5,208  ->  3,189 lines
-> backend/patterns.py       -  ->  2,084 lines
-> ```
+> Three things were hiding it, all fixed: `-q` now carries `-rs` so skips are
+> named in every run; CI primes the corpus before `pytest`; and
+> `bench-external`, which printed *"this is a skip, not a pass"* and then
+> **exited 0**, gained `--require-corpus` and its own CI job. Verified by
+> deleting the cache (`46 passed, 1 skipped`) and priming it (`47 passed`).
 >
-> **This is not tidiness.** v2.21.0's worst finding was the Discord bot token,
-> and it was wrong *because* the calendar fact that fixed it had already been
-> established and applied to a sibling detector forty lines away. A registry you
-> can read end to end is one where that inconsistency is visible.
+> **Ten credentials that leak in this scanner's own asset class were tested.**
+> Eight produced nothing; one produced the wrong provider's name. Two are fixed
+> here — the two whose formats come from the issuer rather than a guess.
 >
-> `patterns.py` is pure, and a test asserts it: **only** `re` and `dataclasses`
-> imported, no environment read, no `open(`, no `httpx`, no `async`, and it never
-> imports `scanner` back. Every moved name is re-exported — including the private
-> ones this project's tests reach for — and a test checks each is the *same
-> object*, not merely present. Callers were not asked to care that this moved.
+> **Cloudinary URL** (CRITICAL) leaks *because* Cloudinary tells you to
+> configure the SDK from one environment variable: the whole credential becomes
+> a single copy-pasteable string that reaches bundled builds intact. Structure
+> documented, no length published, so none asserted.
 >
-> **The split stopped at one cut on purpose.** Tests patch constants like
-> `RETRY_ATTEMPTS` and `ASSET_CACHE_ENABLED` on the `scanner` module; if the code
-> reading one moved, the patch would do nothing and **the test would still pass**,
-> having quietly stopped testing what it names. Those cuts need the constants
-> rehomed test by test.
+> **Algolia API Key** (HIGH) — deliberately *not* named "Admin". An admin key
+> and a search-only key are the same 32 hex characters and the search-only one
+> is **meant** to ship in frontend code. Claiming "Admin" would be a conclusion
+> the evidence cannot support, and a finding that overstates itself teaches a
+> reader to discount the ones that don't.
 >
-> **Proving a refactor changed nothing:** a fingerprint of every pattern's regex,
-> flags, severity, CWE, remediation and prefilter, plus the findings all 126
-> vendor specimens produce through the real path — byte-identical before and
-> after, with all four benchmarks unchanged.
+> **And the report was naming the wrong provider.** A Clerk secret key came
+> back as a *Stripe Secret Key* — `sk_live_` is not unique to Stripe, and no
+> regex separates them. That is worse than a miss: it sends someone to a
+> dashboard with nothing to roll while the live key stays live. Fixed where the
+> damage is, with the ambiguity stated *before* any console is named.
 >
-> And the hazard worth naming: several tests stub `scanner.SECRET_PATTERNS`. Had
-> `extract_secrets` kept reading the list from the other module, those stubs would
-> silently do nothing. That bug was introduced on purpose to see what caught it.
-> **All 1,198 pre-existing tests passed with it in place.** Only the new one fails.
+> **A guard caught its author**: the digit-run check added in v2.22.0 failed on
+> the new Cloudinary detector the day it was written, and made its bound get
+> justified instead of assumed.
 >
 > Release notes live in [`CHANGELOG.md`](CHANGELOG.md), which is the single source of truth — this
 > README no longer keeps a second copy that can drift out of date.
@@ -121,7 +123,7 @@ Pipeline: **browser-like spider (+ source-map mining, guarded redirects) → reg
 secretnode/
 ├── backend/
 │   ├── main.py              # FastAPI app: REST + WebSocket + static server + auth/SSRF guards
-│   ├── scanner.py           # Async scan engine (111 patterns, source maps, entropy, base64, Gemini, Discord)
+│   ├── scanner.py           # Async scan engine (113 patterns, source maps, entropy, base64, Gemini, Discord)
 │   ├── verifier.py          # Optional live credential verification (off by default)
 │   ├── netguard.py          # "May this scanner request this?" — pre-flight AND every redirect hop
 │   ├── triage.py            # Deterministic verdicts with no API key, no network, no model

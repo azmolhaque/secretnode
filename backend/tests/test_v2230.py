@@ -86,7 +86,7 @@ def test_patching_the_pattern_list_through_scanner_still_takes_effect():
             'const k = "AKIAQ7W2E9R4T6Y1U3I5";\n') == []
     finally:
         scanner.SECRET_PATTERNS = real
-    assert len(scanner.SECRET_PATTERNS) == 111
+    assert len(scanner.SECRET_PATTERNS) == 113
 
 
 # ── The split changed nothing about what the registry says ───────────────────
@@ -96,8 +96,8 @@ def test_the_registry_is_fully_built_at_import_time():
     backstop — must have run. Moving the table risked leaving one of them in
     the old file, which would read as a registry that is merely incomplete
     rather than as an error."""
-    assert len(scanner.SECRET_PATTERNS) == 111
-    assert sum(1 for p in scanner.SECRET_PATTERNS if p.prefilter) == 75
+    assert len(scanner.SECRET_PATTERNS) == 113
+    assert sum(1 for p in scanner.SECRET_PATTERNS if p.prefilter) == 77
     generic = scanner.PATTERN_BY_NAME[scanner.GENERIC_SECRET_TYPE]
     assert not generic.prefilter, "the catch-all must never be prefiltered"
     # The remediation backstop: no CRITICAL or HIGH detector is left on the

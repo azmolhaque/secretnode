@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "secretnode"
-version = "2.23.0"
+version = "2.24.0"
 description = "Real-time passive attack-surface scanner for credential-leak detection, with a two-tier Gemini AI validation engine (google-genai), live verification, source-map mining, WAF-resilient fetching, SARIF export, and a live dashboard."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -25,7 +25,11 @@ Issues = "https://github.com/azmolhaque/secretnode/issues"
 asyncio_mode = "auto"
 testpaths = ["backend/tests"]
 python_files = ["test_*.py"]
-addopts = "-q"
+# -rs lists every skip in the summary. A skip is a test that did not
+# run, and the default output hides that: the prefilter soundness check
+# over the external corpus skipped in CI for several releases without
+# anyone seeing it, including the release that rewrote that very rule.
+addopts = "-q -rs"
 
 [tool.ruff]
 target-version = "py311"

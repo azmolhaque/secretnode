@@ -531,6 +531,23 @@ def shapes() -> list[Shape]:
               "the next order of magnitude, not a hypothetical"),
         Shape("Telegram Bot Token", r(DIGITS, 16) + ":" + r(URLSAFE, 35),
               "Telegram's documented 52-bit ceiling, which is 16 digits"),
+
+        # ── v2.24.0 ──────────────────────────────────────────────────────────
+        # Cloudinary documents the STRUCTURE of CLOUDINARY_URL and no length for
+        # any of its three parts, so these vary every part the structure allows
+        # and assert none of them. Its own CLI example uses a 15-digit key and a
+        # 27-character secret; that is an illustration, and a pattern that
+        # encoded it would be the Mapbox mistake again.
+        Shape("Cloudinary URL",
+              "cloudinary://" + r(DIGITS, 15) + ":" + r(ALNUM, 27) + "@acme-media",
+              "Cloudinary CLI docs: cloudinary://<api_key>:<api_secret>@<cloud_name>"),
+        Shape("Cloudinary URL",
+              "cloudinary://" + r(DIGITS, 9) + ":" + r(ALNUM, 16) + "@c1",
+              "same structure at its shortest — no part has a documented length"),
+        Shape("Cloudinary URL",
+              "cloudinary://" + r(DIGITS, 20) + ":" + r(URLSAFE, 48)
+              + "@acme-production-media-eu",
+              "same structure at its longest, with a hyphenated cloud name"),
     ]
     return out
 
@@ -559,6 +576,15 @@ UNDOCUMENTED: dict[str, str] = {
         "secret-scanning samples, so a shape built from one would be measuring "
         "another scanner's guess. The pattern states a range rather than a "
         "width, so there is no fixed claim here left to be wrong",
+    "Algolia API Key":
+        "Algolia publishes no format for its keys — not a length, not an "
+        "alphabet. The 32 hex characters this detector looks for come from the "
+        "sample response in Algolia's own REST API reference, which is one "
+        "example value rather than a stated rule, and the detector leans on the "
+        "provider keyword rather than on the shape for exactly that reason. "
+        "There is a second gap no corpus can close: an admin key and a "
+        "search-only key are the same 32 characters, so no specimen could "
+        "demonstrate the distinction that actually matters here",
     "LangSmith API Key":
         "LangChain documents the two prefixes (lsv2_pt_ personal, lsv2_sk_ "
         "service) and the difference in scope, but never the body. The 32-plus-10 "
