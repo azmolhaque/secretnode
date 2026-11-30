@@ -3,8 +3,8 @@
 ![CI](https://github.com/azmolhaque/secretnode/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-yellow)
-![Tests](https://img.shields.io/badge/tests-1234%20passing-brightgreen)
-![Version](https://img.shields.io/badge/version-2.25.0-blue)
+![Tests](https://img.shields.io/badge/tests-1269%20passing-brightgreen)
+![Version](https://img.shields.io/badge/version-2.26.0-blue)
 ![SARIF](https://img.shields.io/badge/export-SARIF%202.1.0-8a2be2)
 ![Verification](https://img.shields.io/badge/detection-verification--first-critical)
 
@@ -14,47 +14,46 @@ Pipeline: **browser-like spider (+ source-map mining, guarded redirects) → reg
 > **⚠ Authorized use only.** This is a passive, read-only tool for finding *your own* exposed credentials on
 > infrastructure you own or are explicitly authorized to test. See [`SECURITY.md`](SECURITY.md).
 
-> **v2.25.0 — working the single-width register** ·
+> **v2.26.0 — the scanner leaked worst when it worked best** ·
 > [full changelog](CHANGELOG.md) ·
 > [releases](https://github.com/azmolhaque/secretnode/releases)
 >
-> v2.22.0 started printing a number and nobody worked it: **63 detectors assert
-> an exact width that exactly one specimen agrees with.** One specimen can
-> corroborate a length the issuer published and can never *disagree* with one
-> nobody published — the state Mapbox, Google OAuth and Telegram were each in
-> before they turned out to be wrong.
+> An intensive QA pass over five axes. Four came back clean. The fifth did not,
+> and **1234 tests passed the whole time it was broken.**
 >
-> Researching 63 providers blind is a week nobody has, so the job was making
-> the list smaller first. **Five are arithmetic, not observation** — `age` is
-> `ceil(256/5)+6 = 58`, Azure is `base64(64 bytes) = 88` — and a test now
-> derives each rather than asserting it. Then: **gitleaks maintains its own
-> widths and we already download them.** Comparing ours against theirs, and
-> keeping only what falls outside everything they allow, cut **63 to 3**.
+> Every finding carries a `context_snippet` — a window of surrounding code —
+> redacted against the finding's **own** value. That is correct right up until
+> two credentials share one window:
 >
-> **Two of the three were real.**
+> ```js
+> const cfg = { accessKeyId: "AKIA…", secretAccessKey: "wJal…" };
+> ```
 >
-> **Heroku** — every OAuth token granted since 2024-04-01 carries an `HRKU-`
-> prefix. The registry had only the pre-2024 UUID, so **~20 months of tokens
-> matched nothing**. The Discord defect in a different provider: a format
-> changed, the old one stayed valid, only the old one was written down. Both
-> are now separate detectors, because Heroku still honours pre-change tokens.
+> The access key's snippet masks the access key and prints the secret key **in
+> full**; the secret key's snippet does the reverse. Both `raw_match` fields are
+> masked properly, so every record *looks* redacted — while the JSON export, the
+> format most likely to be committed to a triage repo, carries both verbatim.
 >
-> **Airtable** — legacy keys stopped authenticating on 2024-02-01, and we were
-> reporting a dead credential at HIGH, level with keys that work right now. Now
-> LOW, still detected, because it dates the bundle and whatever shipped beside
-> it may very much still be live.
+> **And it is the canonical case.** An AWS key pair is exactly what the composite
+> detector was built to catch, so the scanner leaked most reliably when it was
+> doing its most valuable work. Snippets are now masked against every credential
+> found, longest-first, before truncation — Discord alerts too.
 >
-> **SendGrid — we were right and gitleaks was the outlier.** SendGrid publishes
-> "always 69 characters"; `SG.`+22+`.`+43 is exactly 69. Which is why the
-> cross-check **reports and does not gate**: a second opinion is a question,
-> not a verdict, and had this gated, a correct pattern would have failed the
-> build.
+> **The same shape, for the fourth release running.** `redact_snippet` was applied
+> to the value being looked at and not the others in view; the Discord bot token
+> was a calendar fact fixed in one detector and not its sibling; Heroku was a
+> format change noticed elsewhere and not here. *A fix applied where it was
+> noticed and not where the same fact also mattered* is this codebase's actual
+> failure mode, and worth naming.
 >
-> The register is still 63, and that is the honest number — this release
-> examined widths, it did not delete them. What changed is that **37 now have
-> an independent rule behind them**, 5 are provably arithmetic, and all 3
-> irreconcilable cases are settled. A test fails if a new one appears without
-> having been taken to the issuer.
+> The four clean axes are now guarded, because a property asserted nowhere is one
+> refactor from untrue: **hostile input** (1 MB unbroken lines, lone surrogates,
+> RTL overrides, 5,000-deep nesting — no crash, no backtracking), **report
+> injection** (target-supplied URLs render as inert text, never links, so a
+> `javascript:` URL is never one click from the analyst's browser), **SARIF
+> 2.1.0** validity, and **16 SSRF bypass shapes** refused including
+> `2130706433`, `0x7f000001`, `127.1`, `[::ffff:127.0.0.1]` and userinfo
+> confusion.
 >
 > Release notes live in [`CHANGELOG.md`](CHANGELOG.md), which is the single source of truth — this
 > README no longer keeps a second copy that can drift out of date.

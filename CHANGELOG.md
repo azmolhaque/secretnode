@@ -3,6 +3,100 @@
 All notable changes to SecretNode are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.26.0] — The scanner leaked worst when it worked best
+
+An intensive QA pass across five axes: extraction robustness against hostile
+input, HTML report injection, SARIF validity, the SSRF guard, and redaction
+across every output format.
+
+Four came back clean. The fifth did not — and **1234 tests passed the whole
+time it was broken.**
+
+### A snippet masked its own secret and showed its neighbour's
+
+Every finding carries a `context_snippet`: a window of the surrounding code.
+`ValidatedFinding.to_dict` redacted that window against the finding's **own**
+value, which is correct right up until two credentials share one window:
+
+```js
+const cfg = { accessKeyId: "AKIA…", secretAccessKey: "wJal…" };
+```
+
+Both are found. The access key's snippet masks the access key and prints the
+secret key **in full**. The secret key's snippet does the reverse. Both
+`raw_match` fields are masked properly, so every record looks redacted — and
+the JSON export carries both credentials verbatim.
+
+The JSON export is the format this project's own docstring singles out as *"the
+same file a client is most likely to pipe into another tool or commit to a
+triage repo"*. The other three formats were never exposed: HTML, CSV and SARIF
+do not include the snippet at all.
+
+**The worst part is which case it is.** An AWS access-key / secret-key pair is
+the canonical adjacent-credential leak, and finding exactly that pair is what
+the composite detector was built for. So the scanner leaked most reliably when
+it was doing its most valuable work.
+
+Snippets are now redacted against **every** credential the scan found, across
+all three buckets — a key in the informational bucket is still a key when it
+turns up inside a confirmed finding's window. Masking runs longest-value-first,
+so a short secret that happens to sit inside a longer one cannot chew a hole
+through the middle and leave the rest readable, and it runs **before** the
+400-character truncation, so a neighbouring secret cannot be sliced in half and
+survive as a fragment. The Discord alerter takes the same treatment: a webhook
+is an external destination and a chat history is forever.
+
+### The same shape, for the fourth time
+
+`redact_snippet`'s own docstring says it *"MUST be applied before any snippet is
+sent to an external destination"* — and it was, to the value that was being
+looked at. Not to the others in view.
+
+That is the Discord bot token (a calendar fact fixed in the ID detector and not
+the token that embeds it), the Heroku token (a format change noticed by gitleaks
+and not here), and the prefilter rewrite (a rule corrected in one branch and not
+its sibling). **A fix applied where it was noticed and not where the same fact
+also mattered**, four releases running. It is worth naming as the failure mode
+this codebase actually has.
+
+### Four axes came back clean, and are now guarded
+
+A property that holds today and is asserted nowhere is one refactor away from
+not holding, so each is now a test:
+
+**Hostile input.** Fourteen shapes — 1 MB without a newline, lone surrogates,
+NUL runs, 5,000-deep nesting, RTL overrides, binary, a 200 KB single line.
+No crash, no pathological backtracking; the slowest was 327 ms for a megabyte.
+
+**Report injection.** The scanner reads attacker-controlled JavaScript and
+renders it into a report a human opens. Script tags, `onerror` attributes,
+attribute breakouts and iframes are all escaped, and — the property worth
+keeping — target-supplied URLs are rendered as inert text rather than links, so
+a `javascript:` URL is never a click away from running in the analyst's browser.
+
+**SARIF.** Valid 2.1.0: unique rule ids, every result resolving to a declared
+rule, every result located, and `security-severity` parsing as a float in
+0.0–10.0, which is what GitHub code scanning reads.
+
+**The SSRF guard.** Sixteen bypass shapes refused, including the ones a naive
+check misses: decimal-encoded `2130706433`, hex `0x7f000001`, the short form
+`127.1`, IPv4-mapped IPv6 `[::ffff:127.0.0.1]`, userinfo confusion
+(`http://spoofed.example.com@127.0.0.1/`), cloud metadata at `169.254.169.254`,
+and non-HTTP schemes.
+
+### Counts
+
+```
+  tests            1234 -> 1269
+  ground truth     114/114   precision 1.000  recall 1.000
+  vendor shapes    131/131   across 106/114 detectors
+  labelled         22 pos / 23 neg   gate PASS
+  external         208/211 (98.6%)   0 in-scope misses   0/110 false alarms
+```
+
+The three leak tests were verified to fail against the pre-fix code before
+being trusted to pass.
+
 ## [2.25.0] — Working the single-width register
 
 v2.22.0 started printing a number and nobody worked it: **63 detectors assert
