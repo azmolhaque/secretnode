@@ -262,7 +262,7 @@ class ValidatedFinding:
             return "INFO"
         return self._meta().severity
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, also_mask: tuple[str, ...] = ()) -> dict[str, Any]:
         # The surrounding code snippet is masked here, at the point the finding
         # leaves the dataclass, because every consumer of this dict is a place
         # the credential must not appear verbatim: the dashboard renders it in
@@ -282,7 +282,13 @@ class ValidatedFinding:
             # The credential's real length, captured before the cap above throws
             # it away. Without this every long secret masks as "(81 chars)".
             "raw_length":     len(raw_value),
-            "context_snippet": redact_snippet(self.raw.context_snippet, raw_value)[:400],
+            # Masked against every credential the scan found, not only this
+            # finding's own — see `redact_cross_findings` for why that is not
+            # a theoretical concern. Redaction happens BEFORE the truncation so
+            # a neighbouring secret cannot be sliced in half by the 400-char cut
+            # and survive as a fragment.
+            "context_snippet": _mask_all(
+                self.raw.context_snippet, raw_value, also_mask)[:400],
             "entropy":        self.raw.entropy,
             "is_valid":       self.is_valid,
             "confidence":     self.confidence,
@@ -356,6 +362,44 @@ def redact_secret(value: str) -> str:
         return "*" * len(value)
     keep = min(6, len(value) // 4)
     return value[:keep] + "*" * (len(value) - keep)
+
+
+def _mask_all(snippet: str, own: str, others: tuple[str, ...] = ()) -> str:
+    """`snippet` with `own` and every value in `others` redacted.
+
+    Longest first, so that a short secret which happens to be a substring of a
+    longer one cannot chew a hole in the middle of it and leave the rest
+    readable.
+    """
+    out = redact_snippet(snippet, own)
+    for value in sorted(others, key=len, reverse=True):
+        if value and value != own:
+            out = redact_snippet(out, value)
+    return out
+
+
+def redact_cross_findings(findings: list["ValidatedFinding"]) -> list[dict]:
+    """Scan records whose snippets are masked against EVERY credential found.
+
+    A snippet is a window of surrounding code, and `to_dict` used to redact it
+    against only the finding's own value. That is fine until two credentials
+    sit inside one window — which is not an edge case but the most important
+    case there is:
+
+        const cfg = { accessKeyId: "AKIA…", secretAccessKey: "wJal…" };
+
+    Both are found. The access key's snippet masks the access key and shows the
+    secret key in full; the secret key's snippet does the reverse. Both
+    `raw_match` fields are masked correctly, so everything looks redacted —
+    and the JSON export, the format most likely to be piped into another tool
+    or committed to a triage repo, carries both credentials verbatim.
+
+    The scanner is at its most valuable exactly when it finds a pair like this
+    (the composite detector exists to catch it), so it leaked most reliably
+    when it was working best.
+    """
+    values = tuple({f.raw.raw_match for f in findings if f.raw.raw_match})
+    return [f.to_dict(also_mask=values) for f in findings]
 
 
 def redact_snippet(snippet: str, secret_value: str) -> str:
@@ -2453,13 +2497,18 @@ async def dispatch_discord(
     finding: ValidatedFinding,
     semaphore: asyncio.Semaphore,
     broadcast: Broadcaster | None = None,
+    also_mask: tuple[str, ...] = (),
 ) -> bool:
     if not DISCORD_WEBHOOK_URL:
         return False
 
     raw = finding.raw
     color = _SEVERITY_COLORS.get(finding.effective_severity(), 0xD69E2E)
-    safe_snippet_full = redact_snippet(raw.context_snippet, raw.raw_match)
+    # Masked against every credential in the scan, not just this finding's.
+    # A Discord webhook is an external destination and a chat history is
+    # forever; a snippet showing the OTHER half of an AWS key pair would post
+    # the half that matters in full. See `redact_cross_findings`.
+    safe_snippet_full = _mask_all(raw.context_snippet, raw.raw_match, also_mask)
     snippet = (
         safe_snippet_full[:900] + "…"
         if len(safe_snippet_full) > 900
@@ -3165,16 +3214,27 @@ async def run_scan(
                 "type": "log", "level": "INFO",
                 "message": f"Dispatching {len(to_alert)} Discord alert(s)…",
             })
+            _alert_mask = tuple({
+                v.raw.raw_match
+                for v in (confirmed + needs_review + informational)
+                if v.raw.raw_match
+            })
             discord_tasks = [
-                dispatch_discord(client, vf, semaphore, broadcast)
+                dispatch_discord(client, vf, semaphore, broadcast,
+                                 also_mask=_alert_mask)
                 for vf in to_alert
             ]
             await asyncio.gather(*discord_tasks, return_exceptions=True)
 
         # ── 6. Finalise ────────────────────────────────────────────────────
-        result["confirmed_findings"]    = [vf.to_dict() for vf in confirmed]
-        result["needs_review_findings"] = [vf.to_dict() for vf in needs_review]
-        result["informational_findings"] = [vf.to_dict() for vf in informational]
+        # Cross-redacted across ALL three buckets: a credential in the
+        # informational bucket is still a credential when it appears inside a
+        # confirmed finding's snippet.
+        _all_validated = confirmed + needs_review + informational
+        _secret_values = tuple({v.raw.raw_match for v in _all_validated if v.raw.raw_match})
+        result["confirmed_findings"]    = [vf.to_dict(also_mask=_secret_values) for vf in confirmed]
+        result["needs_review_findings"] = [vf.to_dict(also_mask=_secret_values) for vf in needs_review]
+        result["informational_findings"] = [vf.to_dict(also_mask=_secret_values) for vf in informational]
         result["status"]             = "complete"
         result["duration_seconds"]   = round(time.monotonic() - t0, 2)
 
