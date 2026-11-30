@@ -405,10 +405,11 @@ def shapes() -> list[Shape]:
               context="twilioAuthToken"),
         Shape("Datadog API Key", r(HEX, 32),
               "Datadog API key: 32 hex", context="datadogApiKey"),
-        Shape("Heroku API Key",
+        Shape("Heroku API Key (pre-2024 UUID)",
               r(HEX, 8) + "-" + r(HEX, 4) + "-" + r(HEX, 4) + "-"
               + r(HEX, 4) + "-" + r(HEX, 12),
-              "Heroku API key: a UUID", context="herokuApiKey"),
+              "Heroku API key, the pre-2024-04-01 form: a UUID, so there is no "
+              "width here to be wrong about", context="herokuApiKey"),
         Shape("Discord Client Secret", r(URLSAFE, 32),
               "Discord OAuth client secret: 32 characters",
               context="discordSecret"),
@@ -548,6 +549,15 @@ def shapes() -> list[Shape]:
               "cloudinary://" + r(DIGITS, 20) + ":" + r(URLSAFE, 48)
               + "@acme-production-media-eu",
               "same structure at its longest, with a hyphenated cloud name"),
+
+        # Heroku states 65 characters including the HRKU- prefix, so 60 of body.
+        # gitleaks' independently maintained rule uses 58. Both are built here
+        # because the detector must not depend on which of the two is right.
+        Shape("Heroku API Key", "HRKU-" + r(URLSAFE, 60),
+              "Heroku OAuth docs: HRKU- prefix, 65 characters in total"),
+        Shape("Heroku API Key", "HRKU-" + r(URLSAFE, 58),
+              "the same token at the length gitleaks' rule uses — the detector "
+              "accepts a range precisely because the two sources disagree"),
     ]
     return out
 

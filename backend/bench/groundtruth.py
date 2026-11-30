@@ -143,7 +143,7 @@ def _specimens(rng: random.Random) -> list[Specimen]:
     add(plain("Cloudflare API Token", "cfat_" + r(URLSAFE, 36)))
     add(plain("Cloudflare Origin CA Key",
               "v1.0-" + r(HEX, 24) + "-" + r(HEX, 146)))
-    add(plain("Heroku API Key",
+    add(plain("Heroku API Key (pre-2024 UUID)",
               f"{r(HEX, 8)}-{r(HEX, 4)}-{r(HEX, 4)}-{r(HEX, 4)}-{r(HEX, 12)}",
               tmpl='const herokuApiKey = "{v}";'))
 
@@ -372,6 +372,11 @@ def _specimens(rng: random.Random) -> list[Specimen]:
     # Keyword-anchored: 32 hex characters are every MD5 in the bundle, so the
     # provider name is the entire discriminator.
     ctx("Algolia API Key", "algoliaApiKey", r(HEX, 32))
+
+    # The Heroku token Heroku actually issues now. Appended last, same shared-RNG
+    # reason. 60 is Heroku's stated 65 minus the prefix; the detector accepts a
+    # range because gitleaks says 58 and the prefix is what discriminates.
+    add(plain("Heroku API Key", "HRKU-" + r(URLSAFE, 60)))
     return out
 
 
