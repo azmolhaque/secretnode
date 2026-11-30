@@ -39,6 +39,9 @@ bench: ## Measure detection-layer precision/recall on the labelled corpus (R2)
 bench-external: ## External-validity recall vs. gitleaks' corpus (needs network)
 	cd backend && SECRETNODE_API_KEY=bench $(PY) -m bench.external
 
+bench-external-strict: ## Same, but an unavailable corpus fails instead of skipping (CI)
+	cd backend && SECRETNODE_API_KEY=bench $(PY) -m bench.external --require-corpus
+
 bench-vendor: ## Detect credentials built from ISSUER documentation, not from our own regexes
 	cd backend && SECRETNODE_API_KEY=bench $(PY) -m bench.vendorshapes
 

@@ -3,6 +3,121 @@
 All notable changes to SecretNode are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.24.0] — A check that had been skipping, and two leaks it was never asked about
+
+Two findings, reached by asking two different questions of a release that was
+already green.
+
+### The suite said 1205 passed. On a clean machine it says 1 skipped.
+
+`test_no_prefilter_skips_a_pattern_that_would_have_matched` is the broadest of
+the three prefilter soundness checks and the **only one over specimens this
+project did not write** — gitleaks' corpus, authored by another team for
+another scanner. It skips when that corpus is not cached locally.
+
+CI does a clean checkout. It has never had the cache. **So that check has been
+skipping in every CI run**, including the one that merged v2.22.0 — the release
+that rewrote the prefilter rule, and in which the first version of that rewrite
+declared `nrak-` a mandatory literal for a detector whose other branch is
+`NRAA-`. The local corpus caught it. CI would not have.
+
+Three separate things were hiding it, and all three are fixed:
+
+1. **`-q` hides skips.** `addopts` is now `-q -rs`, so every skipped test is
+   named in the summary of every run. A skip is a test that did not run, and
+   that belongs where people look.
+2. **CI never had the corpus.** A priming step fetches it before `pytest`, so
+   the check runs instead of excusing itself. It is best-effort: a gitleaks
+   outage must not fail the matrix.
+3. **`bench-external` exits 0 when it measures nothing.** It prints "this is a
+   skip, not a pass" and then returns success, which in CI is a green step
+   indistinguishable from one that measured everything. A new
+   `--require-corpus` turns that into a failure, and `make
+   bench-external-strict` runs it in its own CI job — isolated so that a third
+   party being unreachable reads as one red job with a clear reason rather than
+   as a broken test matrix.
+
+Verified by removing the cache and watching the suite report `46 passed, 1
+skipped`, then priming it exactly as CI does and watching the same file report
+`47 passed`.
+
+### Ten credentials that leak in this scanner's own asset class
+
+This tool reads **public web assets**, so the question worth asking is not
+"which providers are missing" but "which credentials characteristically end up
+in a shipped bundle". Ten were tested. **Eight produced nothing at all, and one
+produced the wrong provider's name.**
+
+Two are fixed here, chosen because their formats can be sourced from the issuer
+rather than guessed.
+
+**Cloudinary URL** (CRITICAL). `cloudinary://<api_key>:<api_secret>@<cloud_name>`
+— the form Cloudinary documents for `CLOUDINARY_URL`. This is the shape that
+leaks precisely *because* Cloudinary tells you to configure the SDK from one
+environment variable: the whole credential becomes a single copy-pasteable
+string that travels into a config file, a CI variable, and a bundled build. The
+secret signs upload and admin calls, so it can overwrite and delete every asset
+in the environment. Cloudinary publishes the structure and **no length for any
+of the three parts**, so none is asserted; the scheme carries the precision.
+
+**Algolia API Key** (HIGH), and it is deliberately *not* called "Algolia Admin
+API Key". An admin key and a search-only key are the same 32 hex characters,
+and the search-only one is **meant** to ship in frontend code. Nothing in the
+string distinguishes them, so claiming "Admin" would be a conclusion the
+evidence cannot support — and a finding that overstates itself teaches a reader
+to discount the ones that don't. The remediation leads with how to tell them
+apart. Algolia publishes no format at all, so the detector is keyword-anchored
+like Asana and KuCoin: a bare 32-hex run is every MD5 in the bundle.
+
+### The report was naming the wrong provider
+
+A Clerk secret key was reported as a **Stripe Secret Key**. `sk_live_` and
+`sk_test_` are not unique to Stripe: Clerk issues both, with an alphanumeric
+body of the same shape, so **no regex separates them**.
+
+That is worse than a miss. A miss leaves a credential unrotated; this sends
+someone to the Stripe dashboard, where they find nothing to roll, and the live
+Clerk key stays live while the reader believes the hole is closed.
+
+It cannot be fixed by shape, so it is fixed where it does the damage. The
+remediation now opens with the ambiguity and how to resolve it, *before* naming
+a console — and a test asserts that ordering, because advice read top-down must
+not start with the wrong dashboard and qualify itself afterwards.
+
+### What was left out, and why
+
+**Datadog's application key.** The only format evidence found was a `ddapp_`
+prefix on an AWS Secrets Manager page — not Datadog's own documentation. That
+is exactly the provenance this project refuses, and the same provenance that
+made the Mapbox pattern match zero real tokens. Segment, Resend, Docker Hub,
+Fly.io and Vercel are missing for the same reason: not researched to the
+standard, so not shipped.
+
+### A guard caught its author
+
+`test_every_bounded_digit_run_in_the_registry_is_accounted_for`, added in
+v2.22.0 to stop an identifier bound going stale unnoticed, **failed on the
+Cloudinary detector the day it was written**. It was right to: `\d{6,20}` was a
+bound with nothing behind it.
+
+Unlike Telegram (52 significant bits) or Asana (signed int64), Cloudinary
+publishes no ceiling, so there was no number to derive. But unlike those two,
+the bound is not what makes this detector precise — `cloudinary://` is. So it
+is set wide enough that no plausible numeric key reaches it, recorded as
+carrying no claim, and the guard's own docstring now says the test earned its
+place by catching this.
+
+### Counts
+
+```
+  detectors        111 -> 113
+  ground truth     113/113   precision 1.000  recall 1.000   (0 of 17 decoys misreported)
+  vendor shapes    129/129   across 105/113 detectors (8 unchecked, every one with a reason)
+  labelled         22 pos / 23 neg   gate PASS
+  external         208/211 (98.6%)   0 in-scope misses   0/110 false alarms
+  tests            1220
+```
+
 ## [2.23.0] — The detector registry gets its own module
 
 `scanner.py` was **5,208 lines**, and roughly 2,000 of them were the registry:

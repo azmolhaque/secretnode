@@ -34,6 +34,19 @@ jobs:
       - name: Lint (ruff)
         run: ruff check backend/
 
+      # Without this the suite still passes — and one test inside it does not
+      # run. `test_no_prefilter_skips_a_pattern_that_would_have_matched` is the
+      # only prefilter soundness check over specimens this project did not
+      # write, and it skips when the gitleaks corpus is not cached. A clean
+      # checkout never has it cached, so that check had been skipping in every
+      # CI run, including the one that merged a rewrite of the prefilter rule.
+      # Fetching it here is what makes the check real. It is best-effort: a
+      # gitleaks outage must not fail the matrix, and the strict job below is
+      # what turns an unavailable corpus into a visible failure.
+      - name: Prime the external corpus (gitleaks)
+        continue-on-error: true
+        run: cd backend && python -c "from bench.external import load_corpus; print('cached' if load_corpus(offline=False) else 'unavailable')"
+
       - name: Run test suite
         run: pytest
 
@@ -52,6 +65,32 @@ jobs:
       # real credential turns a scan into a CLEAN verdict it has not earned.
       - name: Vendor-shape gate (do the patterns match real credentials?)
         run: make bench-vendor
+
+  # Its own job on purpose. This is the only corpus in the project that nobody
+  # here wrote: gitleaks' specimens were authored by another team for another
+  # scanner, so they are the one measurement that cannot quietly agree with our
+  # own regexes. It is also the only one that depends on a third party being
+  # reachable, and isolating it means a gitleaks outage shows up as one red job
+  # with a clear reason rather than as a failure of the test matrix.
+  #
+  # --require-corpus is the point of the job: without it the benchmark prints
+  # "this is a skip, not a pass" and exits 0, which in CI is a green step that
+  # measured nothing — indistinguishable from a green step that measured
+  # everything.
+  external-corpus:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: External-validity gate (gitleaks corpus)
+        run: make bench-external-strict
 
   docker-build:
     runs-on: ubuntu-latest

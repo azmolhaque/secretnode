@@ -939,6 +939,56 @@ SECRET_PATTERNS: list[SecretPattern] = [
         severity="CRITICAL",
     ),
     SecretPattern(
+        name="Cloudinary URL",
+        # `cloudinary://<api_key>:<api_secret>@<cloud_name>`, the form Cloudinary
+        # documents for CLOUDINARY_URL. The api_secret is in the middle of it.
+        #
+        # This is the shape that leaks: Cloudinary tells you to configure the SDK
+        # from one environment variable, and that one variable is the whole
+        # credential, so it travels as a single copy-pasteable string into a
+        # config file, a CI variable and — the reason this detector exists — a
+        # bundled frontend build.
+        #
+        # Lengths are deliberately loose: Cloudinary documents the STRUCTURE but
+        # publishes no length for the key, the secret or the cloud name (its own
+        # example uses a 15-digit key and a 27-character secret, which is an
+        # illustration, not a rule). The `cloudinary://` scheme carries all the
+        # precision needed, so asserting a width would add only the chance of
+        # being wrong — the mistake the Mapbox and Telegram patterns made.
+        # The digit run is bounded 4-32 rather than at the 15 of Cloudinary's
+        # example. `test_every_bounded_digit_run_in_the_registry_is_accounted_for`
+        # exists to stop an identifier bound going stale unnoticed, and it
+        # caught this one. Cloudinary publishes no ceiling for the api_key, so
+        # unlike Telegram (52 bits) or Asana (int64) there is no number to
+        # derive — but unlike those two, the bound here is not what makes the
+        # detector precise: `cloudinary://` is. So it is set wide enough that no
+        # plausible numeric key reaches it, and it carries no claim.
+        regex=re.compile(
+            r"\b(cloudinary://[0-9]{4,32}:[A-Za-z0-9_\-]{8,64}@[A-Za-z0-9_\-]{2,64})"),
+        description="Cloudinary URL with embedded API secret",
+        severity="CRITICAL",
+    ),
+    SecretPattern(
+        name="Algolia API Key",
+        # Algolia publishes no format at all — not a length, not an alphabet.
+        # The only evidence is the 32-hex value in its own REST API reference's
+        # sample response, so the shape here is an observation and the provider
+        # keyword does the discriminating, exactly as it does for Asana,
+        # Confluent and KuCoin. A bare 32-hex run is every MD5 in the bundle.
+        #
+        # NAMED FOR WHAT IT CAN ACTUALLY TELL YOU. An admin key and a
+        # search-only key are the same 32 hex characters, and the search-only
+        # one is MEANT to ship in frontend code. Nothing in the string says
+        # which is which, so this is not called "Algolia Admin API Key": that
+        # would be a claim the detector cannot support, and a finding that
+        # overstates itself teaches a reader to discount the ones that don't.
+        # The remediation says how to tell them apart.
+        regex=_contextual("algolia", r"[a-f0-9]{32}"),
+        prefilter=_keyword_prefilter("algolia"),
+        description="Algolia API key (admin or search-only — same shape)",
+        severity="HIGH",
+    ),
+    SecretPattern(
         name="PostHog Project API Key",
         regex=re.compile(r"\b(ph[cx]_[A-Za-z0-9]{43})\b"),
         description="PostHog project API key",
@@ -1607,8 +1657,33 @@ _REMEDIATION: dict[str, str] = {
     ),
 
     # ── Payments and commerce ─────────────────────────────────────────────
+    "Cloudinary URL": (
+        "Rotate the API secret in the Cloudinary Console under Settings -> API "
+        "Keys; the whole CLOUDINARY_URL changes with it. The secret signs upload "
+        "and admin calls, so it can upload, overwrite, transform and DELETE every "
+        "asset in the product environment, and it can sign delivery URLs for "
+        "private media. Check the Media Library for assets you did not add and "
+        "the activity log for uploads and deletions you cannot account for. "
+        "Browser uploads do not need it: use an unsigned upload preset, or sign "
+        "on your server and send only the signature."
+    ),
+    "Algolia API Key": (
+        "FIRST, work out which key this is, because the two are indistinguishable "
+        "by shape: paste it into Algolia's dashboard under Settings -> API Keys. "
+        "A SEARCH-ONLY key is meant to ship in frontend code and needs no action. "
+        "An ADMIN key is the opposite — it can add, overwrite and delete records "
+        "and indices and read every object you store, so revoke it in that same "
+        "page, replace it with a search-only key in the client, and check your "
+        "indices' object counts and the Logs page for writes you did not make. "
+        "If the client needs per-user scoping, generate a secured API key from a "
+        "search-only key on the server rather than shipping anything else."
+    ),
     "Stripe Secret Key": (
-        "Roll it immediately in the Stripe dashboard under Developers -> API "
+        "CONFIRM THE ISSUER BEFORE YOU ROTATE: `sk_live_`/`sk_test_` is not "
+        "unique to Stripe. Clerk issues secret keys with the same prefixes and a "
+        "shape this pattern cannot tell apart, and a key rotated at the wrong "
+        "provider leaves the real one live. If it is Stripe: roll it immediately "
+        "in the Stripe dashboard under Developers -> API "
         "keys. A live secret key can create charges, issue refunds and read "
         "every customer record — review the Events and Logs pages for API calls "
         "you did not make, and treat the customer data it could read as "

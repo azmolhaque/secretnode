@@ -79,6 +79,13 @@ def test_every_bounded_digit_run_in_the_registry_is_accounted_for():
       Telegram    52 significant bits  -> 16 digits
       Discord     snowflakes, already widened in v2.16.0 to 17-20
       Asana       gids were 64-bit ints; signed int64 maxes at 19 digits
+      Cloudinary  no published ceiling — but the bound is not the
+                  discriminator there, `cloudinary://` is, so it is set wide
+                  (4-32) and carries no claim
+
+    This test earned its place in v2.24.0: it caught the Cloudinary detector on
+    the day it was written and forced that last line to be justified instead of
+    assumed.
 
     A new one appearing should be a deliberate decision, not a surprise, so
     this test fails when the set changes rather than asserting each bound.
@@ -86,7 +93,8 @@ def test_every_bounded_digit_run_in_the_registry_is_accounted_for():
     digit_run = re.compile(r"(?:\[0-9\]|\\d)\{\d+(?:,\d+)?\}")
     have = {p.name for p in scanner.SECRET_PATTERNS
             if digit_run.search(p.regex.pattern)}
-    assert have == {"Telegram Bot Token", "Discord Client ID", "Asana Client ID"}, (
+    assert have == {"Telegram Bot Token", "Discord Client ID", "Asana Client ID",
+                    "Cloudinary URL"}, (
         "a detector gained or lost a bounded digit-run; if it is new, check the "
         "bound against the issuer's published ceiling before accepting it")
 

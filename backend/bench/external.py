@@ -413,6 +413,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--offline", action="store_true",
                     help="use the cache only; skip rather than fetch")
+    ap.add_argument("--require-corpus", action="store_true",
+                    help="exit non-zero when no corpus is available, instead of "
+                         "reporting a skip as success (use this in CI)")
     args = ap.parse_args()
 
     print("External validity — corpus: gitleaks rule definitions")
@@ -421,7 +424,11 @@ def main() -> int:
     if not files:
         print("  No corpus available (no network and no cache). Skipped.")
         print("  This is a skip, not a pass: no number was measured.")
-        return 0
+        # Returning 0 here is right for a developer working offline and wrong
+        # for CI, where a green step that measured nothing is indistinguishable
+        # from a green step that measured everything. The caller decides which
+        # of the two it is.
+        return 1 if args.require_corpus else 0
 
     corpus = specimens(files)
     tps = [c for c in corpus if c[3] == "tp"]
